@@ -136,6 +136,13 @@ main { max-width: 1360px; margin: auto; padding: 38px 36px 0; }
 .workspace .surface + .surface { margin-top: 0; }
 .surface > p { margin-top: 10px; max-width: 78ch; }
 .surface > button { margin-top: 20px; }
+#catalog { margin-bottom: 22px; padding: 12px 22px; }
+#catalog[open] { padding-bottom: 20px; }
+.catalog-row, .catalog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.catalog-row p { flex: 1 1 240px; min-width: 0; }
+#catalog-editor label { margin: 14px 0 6px; }
+#catalog-source { margin-top: 8px; }
+#catalog-editor .catalog-row { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 18px; }
 .scope-controls { margin-bottom: 22px; }
 .scope-controls select { max-width: 260px; }
 .editor-heading > div:last-child:has(button) { display: flex; flex-wrap: wrap; gap: 8px; }

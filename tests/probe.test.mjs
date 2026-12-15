@@ -94,7 +94,7 @@ test('ChatGPT file credentials only go to the mid endpoint and credential-store 
  assert.equal(calls,1);
 });
 
-test('provider candidates use the same credentials and endpoint; only identifiers are projected', async () => {
+test('provider candidates use the same credentials and endpoint; hidden entries are excluded and reasoning metadata is validated', async () => {
   const load = data => providerModels({home:'/tmp',config,deadline:Date.now()+2000},{env:{PROBE_TEST_KEY:key},fetch:async(url,init)=>{
     assert.equal(url.href,'https://configured.example/v1/models'); assert.equal(init.method,'GET');
     assert.equal(init.headers.get('authorization'),'Bearer '+key); assert.equal(init.redirect,'error');
@@ -105,6 +105,11 @@ test('provider candidates use the same credentials and endpoint; only identifier
   assert.equal(result.models[0].default_reasoning_effort,null); assert.equal(JSON.stringify(result).includes(key),false);
   assert.equal((await load({data:[{id:'provider-b'},{id:'provider-a'}]})).revision,result.revision);
   assert.equal((await load({data:[{id:'bad\nmodel'}]})).reason_code,'PROVIDER_CATALOG_INVALID');
+  const visible = await load({data:[{id:'hidden',hidden:true},{id:'new',supported_reasoning_efforts:['low','medium']}]});
+  assert.deepEqual(visible.models.map(item => item.model), ['new']);
+  assert.deepEqual(visible.models[0].supported_reasoning_efforts, ['low','medium']);
+  assert.equal((await load({data:[{id:'bad',supported_reasoning_efforts:'ultra'}]})).status, 'incomplete');
+  assert.equal((await load({data:[{id:'same'},{id:'same',hidden:true}]})).status, 'incomplete');
   const partial=await load({data:[{id:'provider-a'}],has_more:true});
   assert.equal(partial.status,'incomplete');assert.equal(partial.revision,null);assert.equal(partial.reason_code,'PROVIDER_CATALOG_PARTIAL');
   assert.equal((await load({data:Array.from({length:1001},(_,i)=>({id:'model-'+i}))})).reason_code,'PROVIDER_CATALOG_INVALID');

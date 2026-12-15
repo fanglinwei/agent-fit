@@ -37,6 +37,8 @@ agent-fit explain --level L2 --task bounded --role task_execute --json
 
 L1–L4 表示任务推理需求，`--task` 查询同级候选；low/mid 包含视觉、电脑操作和写作专长路线。`explain` 只查配置，不调用模型或创建子代理。内置档位按用途绑定模型，可[显式预览和应用换代](docs/usage.md#模型绑定与换代)。完整组合、职责和选择边界见[使用说明](docs/usage.md#任务等级与委派职责)与 [Skill](adapters/codex/skills/agent-fit/SKILL.md)。
 
+运行 `agent-fit models catalog` 查看当前可见模型，或在网页「档位配置」展开「模型目录与旗舰模型换代」自动同步。供应商缺少推理强度时可手动补充，预览所有受影响的组合后确认换代。同步和预览不发起推理请求。
+
 有效档位按 **会话 > 项目 > 全局** 整份选择。CLI 默认全局，聊天中用 `$agent-fit` 切档默认仅当前会话；项目和会话操作见[作用域说明](docs/usage.md#全局项目与会话)。自定义、账号与手动模型检查也见使用说明；配置操作不自动发送模型请求。
 
 ## 子代理如何分工

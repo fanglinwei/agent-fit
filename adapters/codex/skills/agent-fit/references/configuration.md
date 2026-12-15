@@ -20,6 +20,8 @@ CLI 不带 --scope 保持全局兼容；聊天切换默认显式 --scope session
 
 ## 模型绑定
 
+`agent-fit models catalog --codex-home <绑定 home>` 同步可见模型和强度，不发起推理。网页「档位配置」展开「模型目录与旗舰模型换代」时自动同步。自定义供应商未提供强度时，仅按用户确认的支持范围使用 `agent-fit models efforts <模型 ID> --efforts <逗号分隔的强度> --codex-home <绑定 home>` 保存，支持 `--dry-run`，以 `--clear-efforts` 代替 `--efforts` 可清除。手动声明不证明实际可用。
+
 内置档位用用途别名配置基线、候选和备用。查询、生成角色和任务冻结快照均使用解析后的具体 model 和 effort。按用户授权对同一个 home 执行：
 
 1. `agent-fit models bind <用途> <模型 ID> --dry-run --codex-home <绑定 home>` 查看受影响的主选、备用和应用令牌。

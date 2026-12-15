@@ -3,6 +3,7 @@ import bindings from '../adapters/codex/model-bindings.json' with { type: 'json'
 import { createRequire } from 'node:module';
 import { mkdtemp, realpath, readFile, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
+import http from 'node:http';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -325,7 +326,7 @@ try {
  await page.route('**/api/actions',accountRoute);
  await page.locator('a[href="#accounts"]').click();
  assert.equal(await page.locator('#accounts-title').innerText(),'账号配置');
- assert.equal(await page.locator('#catalog-list, #verify-form, #check-models, #history-list, #model-suggestions, .model-evidence').count(),0);
+ assert.equal(await page.locator('#accounts').locator('#catalog-list, #verify-form, #check-models, #history-list, #model-suggestions, .model-evidence').count(),0);
  await page.waitForFunction(()=>document.querySelector('#account-status').textContent.includes('已登录')&&!document.querySelector('#account-refresh').disabled);
  assert.equal(authRequests.some(request=>request.operation==='login'),false,'existing authorization must be reused without logging in');
  assert.match(await page.locator('#account-context').innerText(),/使用 Codex 已保存的登录/);
@@ -461,6 +462,49 @@ try {
  if (process.env.BROWSER_ARTIFACT_DIR) await page.screenshot({path:path.join(process.env.BROWSER_ARTIFACT_DIR,'mobile.png'),fullPage:true});
  const setup=spawnSync(process.execPath,[cli,'setup','--codex-home',home,'--json'],{encoding:'utf8'});
  assert.equal(setup.status,0,setup.stdout); assert.equal(Object.hasOwn(JSON.parse(setup.stdout).data,'post_check'),false);
+ const provider = http.createServer((req, res) => {
+   assert.equal(req.method, 'GET');
+   assert.equal(req.url, '/models');
+   res.end(JSON.stringify({data:[{id:'new-astra'}, {id:'locked',supported_reasoning_efforts:['low']}]}));
+ });
+ await new Promise(resolve=>provider.listen(0,'127.0.0.1',resolve));
+ try {
+   await writeFile(path.join(dir,'codex'), `#!${process.execPath}
+import readline from 'node:readline';
+for await (const line of readline.createInterface({input:process.stdin})) {
+ const q=JSON.parse(line); if(q.id===undefined) continue;
+ const result=q.method==='initialize'?{userAgent:'codex-cli/0.177.4',codexHome:process.env.CODEX_HOME,platformFamily:'unix',platformOs:'macos'}:q.method==='account/read'?{account:null,requiresOpenaiAuth:false}:{config:{model_provider:'fixture',model_providers:{fixture:{base_url:'http://127.0.0.1:${provider.address().port}'}}}};
+ console.log(JSON.stringify({id:q.id,result}));
+}`, {mode:0o755});
+   process.env.PATH = dir;
+   await page.reload();
+   await page.waitForFunction(()=>!document.querySelector('#new-mode').disabled);
+   await page.locator('#catalog summary').click();
+   await page.locator('#catalog-model').selectOption('locked');
+   assert.ok(await page.locator('#manual-controls').isHidden());
+   await page.locator('#catalog-model').selectOption('new-astra');
+   await page.locator('#manual-efforts').fill('low, medium, ultra');
+   await page.locator('#save-efforts').click();
+   await page.waitForFunction(()=>!document.querySelector('#bind-frontier').disabled);
+   assert.equal(await page.locator('#model-suggestions option').count(),2);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await page.locator('#bind-frontier').click();
+   await page.locator('#confirm-dialog').waitFor();
+   assert.equal(await page.locator('#dialog-content li').count(),10);
+   await page.keyboard.press('Escape');
+   await assert.rejects(readFile(path.join(home,'.agent-fit/model-bindings.json')), {code:'ENOENT'});
+   await page.locator('#bind-frontier').click();
+   await page.getByRole('button',{name:'确认换代'}).click();
+   await page.waitForFunction(()=>document.querySelector('#frontier-note').textContent.includes('当前旗舰 new-astra')&&!document.querySelector('#sync-models').disabled);
+   assert.equal(JSON.parse(await readFile(path.join(home,'.agent-fit/model-bindings.json'),'utf8')).frontier,'new-astra');
+   await page.locator('#clear-efforts').click();
+   await page.waitForFunction(()=>document.querySelector('#manual-efforts').value===''&&!document.querySelector('#manual-efforts').disabled);
+   console.log('CATALOG_PASS auto-sync/manual/preview/cancel/apply/clear');
+ } finally {
+   process.env.PATH = '/nonexistent';
+   provider.closeAllConnections();
+   await new Promise(resolve=>provider.close(resolve));
+ }
  const statePath=path.join(home,'.agent-fit/state.json');
  const unsupported=JSON.parse(await readFile(statePath,'utf8')); unsupported.version='0.0.0';
  const unsupportedBytes=JSON.stringify(unsupported); await writeFile(statePath,unsupportedBytes);

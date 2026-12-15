@@ -95,6 +95,8 @@ Git 目录解析到当前 worktree 根，子目录共用，不同 worktree 独�
 | `status [--details] [--project PATH]` | 模式、角色、完整性、规则与覆盖诊断 |
 | `explain --level Lx [--task TYPE] [--mode MODE] [--role ROLE]` | 静态解释任务等级、组合与职责角色，不调用 AI |
 | `models check [--verify] [--discover] [--model M --effort E]` | 账号/目录；verify 使用禁用工具的独立 Responses 请求 |
+| `models catalog` | 读取当前目录、可见模型的推理强度及手动声明，不保存检查历史 |
+| `models efforts MODEL` | 用 `--efforts` 保存当前供应商缺失的推理强度，或用 `--clear-efforts` 清除声明 |
 | `models bind SLOT MODEL` | 用 `--dry-run` 预览或用 `--apply TOKEN` 应用[内置模型绑定](#模型绑定与换代) |
 | `restore` | 恢复首次配置前的受影响内容，清理本工具配置 |
 | `serve [--port PORT] [--open]` | 前台启动本地设置页面 |
@@ -267,6 +269,20 @@ agent-fit explain --level L3 --task writing --role task_review --json
 
 ### 模型绑定与换代
 
+在网页「档位配置」展开「模型目录与旗舰模型换代」时自动同步，也可以点击「重新同步」。目录中的模型可在自定义档位的主模型和备用模型输入框中选择。登录或配置改变后重新同步。目录不可用时停止换代，仍可编辑自定义档位。
+
+选择新模型后，查看目录提供的强度。只有自定义供应商未提供强度时才可填写，先按供应商说明核对，再点击「保存强度」。旗舰模型需要覆盖当前策略的 low、medium、ultra。点击「预览旗舰换代」核对所有受影响的任务及原推理强度，选择「确认换代」才会更新绑定。此操作影响该 Codex 目录下所有作用域的内置档位，与页面选择的范围无关。
+
+```sh
+agent-fit models catalog --codex-home "$CODEX_HOME"
+# 仅在确认供应商支持这些强度后保存。去掉 --dry-run 才写入
+agent-fit models efforts "$NEW_MODEL" --efforts low,medium,ultra --dry-run --codex-home "$CODEX_HOME"
+agent-fit models bind frontier "$NEW_MODEL" --dry-run --codex-home "$CODEX_HOME"
+agent-fit models bind frontier "$NEW_MODEL" --apply "$PREVIEW_TOKEN" --codex-home "$CODEX_HOME"
+```
+
+手动设置保存在 `.agent-fit/model-efforts.json`，按供应商名称、接口地址的摘要和模型 ID 区分。再次保存会替换该模型的声明，用 `models efforts "$NEW_MODEL" --clear-efforts` 清除，已有绑定不随之改变。目录提供强度时以目录为准。同步、保存、预览和应用都不发起推理请求，手动声明不证明调用权限。
+
 内置策略在 [modes.json](../adapters/codex/modes.json) 中引用用途别名，包内默认模型 id 集中在 [model-bindings.json](../adapters/codex/model-bindings.json)。同用途换代无需改写策略或更新共享 Skill。五种用途为 `economy`（经济）、`general`（通用）、`general_backup`（通用备用）、`frontier`（旗舰）、`visual_work`（视觉、电脑操作和写作）。
 
 ```sh
@@ -275,7 +291,7 @@ agent-fit models bind general "$NEW_MODEL" --dry-run --codex-home "$CODEX_HOME"
 agent-fit models bind general "$NEW_MODEL" --apply "$PREVIEW_TOKEN" --codex-home "$CODEX_HOME"
 ```
 
-从目录选定具体 id 后，预览会列出每个受影响档位、等级或任务类型的主选和备用变更；令牌对应这个 home、当前配置和这份变化。确认模型能力、预算及变化范围后，用预览返回的令牌应用（JSON 字段 `data.model_binding.preview_token`）。应用会重新查目录；配置有变化、目录未完成，或新组合不在可见目录及支持的 effort 中，均不会写入。不会自动晋升新模型、调整 effort 或调用推理。自定义供应商的目录不提供 effort，不能用于此命令；需要时可直接保存自定义档位中的具体组合。
+从目录选定具体 id 后，预览会列出每个受影响档位、等级或任务类型的主选和备用变更；令牌对应这个 home、当前配置和这份变化。确认模型能力、预算及变化范围后，用预览返回的令牌应用（JSON 字段 `data.model_binding.preview_token`）。应用会重新查目录；配置有变化、目录未完成，或新组合不在可见目录及支持的 effort 中，均不会写入。不会自动晋升新模型、调整 effort 或调用推理。配置或可见模型及强度发生变化时，需要重新预览并使用新令牌。
 
 更新存入绑定 home 的 `.agent-fit/model-bindings.json`，覆盖包内默认绑定。该 home 后续所有作用域的内置档位使用更新后的组合；当前全局内置档位如受影响，其快照和角色配置一并更新。已开始任务、自定义档位和其他 home 的组合不变。需要撤销某条绑定时，用原模型 id 重新预览并应用。模型目录不证明能力或实际调用。
 
@@ -287,7 +303,7 @@ setup、设置或激活内置/自定义档位、应用当前自定义修改，�
 
 ## 账号配置
 
-网页账号配置页只管理授权与登录，不查询模型目录、不验证调用可用性、不展示模型检查记录。通用目录查询、批量扫描和历史记录动作继续被网页后端拒绝；档位页通过专用入口检测当前主模型。
+网页账号配置页只管理授权与登录，不查询模型目录、不验证调用可用性、不展示模型检查记录。档位页提供目录同步和检测当前主模型的独立入口，网页不提供批量扫描或历史记录查询。
 
 网页优先复用服务绑定的 `CODEX_HOME` 中已有 Codex 登录，以及当前供应商配置与环境变量凭据。账号区域显示配置目录与授权来源；读取状态不会重新登录。已有 API Key 登录状态不证明该密钥具有目标模型权限。
 
@@ -299,7 +315,7 @@ setup、设置或激活内置/自定义档位、应用当前自定义修改，�
 
 通过 CLI 手动查询模型目录或验证实际调用；`models check --verify --expect-revision REV` 可绑定配置版本，若版本变化则返回 `CONFIG_CHANGED`，不发起验证并记录未完成结果。
 
-每次手动目录检查或实际调用验证都会保存独立 JSON 记录到 `<CODEX_HOME>/.agent-fit-checks/`。成功、失败与未完成都会记录；取消尚未发起的验证不产生记录。记录包含时间、检查类型、CLI 版本、配置版本、供应商、脱敏账号状态、目录、组合参数、请求/权限/实际身份状态与诊断码，不保存账号标识、邮箱、认证令牌或原始 RPC。目录权限为 `0700`，文件为 `0600`，完成后原子保存。
+每次 `models check` 目录检查或实际调用验证都会保存独立 JSON 记录到 `<CODEX_HOME>/.agent-fit-checks/`。成功、失败与未完成都会记录；取消尚未发起的验证不产生记录。记录包含时间、检查类型、CLI 版本、配置版本、供应商、脱敏账号状态、目录、组合参数、请求/权限/实际身份状态与诊断码，不保存账号标识、邮箱、认证令牌或原始 RPC。目录权限为 `0700`，文件为 `0600`，完成后原子保存。
 
 可直接查看保存的 JSON 记录，刷新页面或重启服务不会删除记录。记录目录独立于配置版本核对，新增记录不会造成草稿冲突；恢复委派配置也会保留记录。历史仅作回看，不自动恢复成当前检查结果。配置版本、供应商、账号及会话适用性仍须核对。CLI 报告记录保存状态，不能将未保存的结果描述为已保存。
 
@@ -313,7 +329,7 @@ agent-fit models check --verify --discover
 
 日常配置操作不附带账号或模型检查；显式检查、绑定预览与应用会查询所选 home 的目录。
 
-检查通过 stdio app-server 在空临时目录读取当前 home 的账号与生效配置，无认证刷新参数、无项目加载，不输出原始 RPC、stderr、邮箱、账号 ID 或凭据。官方默认上下文的目录使用 Codex `model/list`，最多 100 页，单帧 1 MiB、总接收 8 MiB。第三方供应商或自定义 API 地址使用同一供应商的 `GET /models` 获取候选，不使用 Codex 目录补齐。沿用同一配置的地址、请求头、查询参数和授权，最多 1000 个候选、响应最多 2 MiB；只保留模型标识，不猜测推理强度。当前支持完整单页列表；有后续分页会明确标记未完成并停止批量验证。目录整轮共享 30 秒期限。自定义供应商的空账号不直接判无权限。
+检查通过 stdio app-server 在空临时目录读取当前 home 的账号与生效配置，无认证刷新参数、无项目加载，不输出原始 RPC、stderr、邮箱、账号 ID 或凭据。官方默认上下文的目录使用 Codex `model/list`，最多 100 页，单帧 1 MiB、总接收 8 MiB。第三方供应商或自定义 API 地址使用同一供应商的 `GET /models` 获取候选，不使用 Codex 目录补齐。沿用同一配置的地址、请求头、查询参数和授权，最多 1000 个候选、响应最多 2 MiB；读取模型标识和可选的 `supported_reasoning_efforts` 字符串数组，排除 `hidden: true` 的模型。当前支持完整单页列表；有后续分页会明确标记未完成并停止批量验证。目录整轮共享 30 秒期限。自定义供应商的空账号不直接判无权限。
 
 `/responses` 需要给定模型，不能直接枚举模型。CLI 的 `--verify --discover` 可能消耗额度或产生费用，会向同一供应商的 `POST /responses` 逐一发送固定短文本；不指定推理强度，使用供应商默认参数。绑定目录版本后候选变化时，返回 `PROVIDER_CATALOG_CHANGED`，不发送批量请求。CLI 可用 `--verify --discover --expect-catalog HASH` 绑定此前目录检查的 `catalog.revision`，不能与单个模型参数混用。整轮最多 90 秒，未完成、超时、额度受限与协议错误记为未确认，不自动重试；供应商明确拒绝权限或返回模型不存在记为不可用。CLI 报告本次可调用、不可用、未确认数量。响应报告了不同模型时归为未确认，不纳入可用列表。
 

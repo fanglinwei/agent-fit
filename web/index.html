@@ -52,6 +52,32 @@
             <p id="runtime" class="runtime" hidden></p>
             <div class="surface scope-controls"><label for="scope">应用范围</label><select id="scope"><option value="global">全局</option><option value="project">当前项目</option><option value="session">当前会话</option></select><p id="scope-context" class="muted path"></p><p id="scope-source" class="muted" role="status"></p><button id="clear-scope" type="button" class="secondary" disabled>沿用上层档位</button></div>
             <div id="diagnostics" class="notice warning" hidden></div>
+            <details id="catalog" class="surface">
+              <summary>模型目录与旗舰模型换代</summary>
+              <div class="catalog-row">
+                <p class="muted" id="catalog-status" role="status">展开时自动同步目录，不发起推理请求。</p>
+                <button id="sync-models" type="button" class="secondary">重新同步</button>
+              </div>
+              <div id="catalog-editor" hidden>
+                <p id="catalog-guard" class="muted" hidden></p>
+                <label for="catalog-model">可见模型</label>
+                <select id="catalog-model"></select>
+                <datalist id="model-suggestions"></datalist>
+                <p class="muted" id="catalog-source"></p>
+                <div id="manual-controls" hidden>
+                  <label for="manual-efforts">手动声明的推理强度（用逗号分隔）</label>
+                  <input id="manual-efforts" type="text" placeholder="low, medium, ultra" aria-describedby="catalog-source" maxlength="200" autocomplete="off">
+                  <div class="catalog-actions">
+                    <button id="save-efforts" type="button" class="secondary">保存强度</button>
+                    <button id="clear-efforts" type="button" class="secondary">清除手动设置</button>
+                  </div>
+                </div>
+                <div class="catalog-row">
+                  <p id="frontier-note" class="muted"></p>
+                  <button id="bind-frontier" type="button" class="primary">预览旗舰换代</button>
+                </div>
+              </div>
+            </details>
             <fieldset id="mode-options" class="mode-options">
               <legend>选择档位</legend>
               <div id="mode-radios" class="segmented"></div>
@@ -62,7 +88,7 @@
                 <div class="editor-heading"><div><h2 id="editing-title">模型配置</h2><p id="editing-note" class="muted"></p></div><div><button id="copy-mode" type="button" class="secondary" disabled>复制为自定义</button><button id="delete-mode" type="button" class="secondary" disabled>删除档位</button></div></div>
                 <div class="allocation-heading" aria-hidden="true"><span>任务等级</span><div class="field-grid"><span>主模型</span><span>推理强度</span></div></div>
                 <div id="levels" class="levels"></div>
-                <datalist id="effort-suggestions"><option value="low"></option><option value="medium"></option><option value="high"></option><option value="xhigh"></option></datalist>
+                <datalist id="effort-suggestions"><option value="low"></option><option value="medium"></option><option value="high"></option><option value="xhigh"></option><option value="max"></option><option value="ultra"></option><option value="persistent"></option></datalist>
                 <details class="technical allocation-notes"><summary>何时使用备用模型？</summary><p>主模型无法使用时，Codex 才会考虑备用模型。备用必须符合原任务、授权和预算；涉及写入时，须先确认原子代理已停止。网页只保存设置。</p></details>
               </div>
               <aside class="changes surface" aria-labelledby="changes-title">

@@ -86,6 +86,19 @@ test('web actions reject model checks and history while the CLI remains separate
   ]) assert.throws(() => actionCommand(body, env), { code: 'INVALID_ARGUMENT' });
 });
 
+test('web catalog only exposes scoped provider operations and the frontier slot', () => {
+  const env = {home:'/home', project:'/project'};
+  const params = {name:'--verify', expectRevision:'r', expectCatalog:'c'};
+  const preview = actionCommand({action:'frontier',params:{...params, dryRun:true}},env);
+  assert.deepEqual(preview.argv.slice(0,3), ['models','bind','frontier']);
+  assert.deepEqual(preview.argv.slice(-2), ['--','--verify']);
+  for (const body of [
+    { action:'catalog', params:{expectRevision:'r',verify:true} },
+    { action:'frontier', params:{...params,slot:'general'} },
+    { action:'efforts', params:{name:'m',efforts:'low',expectRevision:'r'} },
+  ]) assert.throws(() => actionCommand(body,env), {code:'INVALID_ARGUMENT'});
+});
+
 test('web verification is limited to the active primary combinations and requires a revision', () => {
   const env = { home: '/fake home', project: '/project' };
   assert.deepEqual(actionCommand({ action: 'verify', params: { expectRevision: 'stable' } }, env).argv,

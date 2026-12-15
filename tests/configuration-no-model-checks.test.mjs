@@ -20,10 +20,11 @@ async function fixture(t, { official = false } = {}) {
   const posts = [], requests = [];
   const launches = path.join(root, 'codex-launches'), catalog = path.join(root, 'catalog.json');
   let reject = null;
+  const models = [{ id: bindings.frontier }, { id: 'new-astra' }];
   const server = http.createServer(async (req, res) => {
     requests.push(req.method);
     res.setHeader('Content-Type', 'application/json');
-    if (req.method === 'GET') { res.end(JSON.stringify({ data: [{ id: bindings.frontier }] })); return; }
+    if (req.method === 'GET') { res.end(JSON.stringify({ data: models })); return; }
     let text = ''; for await (const chunk of req) text += chunk;
     const body = JSON.parse(text); posts.push(body);
     assert.equal(req.headers.authorization, 'Bearer ' + PRIVATE);
@@ -54,7 +55,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
     child.stdout.on('data', chunk => { stdout += chunk; }); child.stderr.on('data', chunk => { stderr += chunk; });
     child.on('error', reject); child.on('close', code => { try { resolve({ code, report: JSON.parse(stdout), stderr }); } catch { reject(Error(stdout + stderr)); } });
   });
-  return { root, home, posts, requests, launches, catalog, run, reject: value => { reject = value; } };
+  return { root, home, posts, requests, launches, catalog, run, models, reject: value => { reject = value; } };
 }
 
 test('configuration operations never launch model checks, query providers or save check records', async t => {
@@ -169,6 +170,48 @@ test('manual verification still makes an isolated request and saves history inde
   assert.equal((await readSnapshot(f.home)).mode.id, 'heigh');
 });
 
+test('provider metadata stays separate from manual efforts and binding requires a fresh complete preview', async t => {
+  const f = await fixture(t);
+  const run = async (args, code = 0) => {
+    const result = await f.run(args);
+    assert.equal(result.code, code, JSON.stringify(result));
+    return result.report;
+  };
+  await run(['setup']);
+  const catalog = ['models', 'catalog'];
+  const efforts = ['models', 'efforts', 'new-astra'];
+  const bind = ['models', 'bind', 'frontier', 'new-astra'];
+  const list = (await run(catalog)).data;
+  assert.deepEqual(list.frontier_efforts, ['low', 'medium', 'ultra']);
+  assert.equal(list.models.find(m => m.model === 'new-astra').editable, true);
+  await run([...efforts, '--efforts=low,low'], 2);
+  await run([...efforts, '--efforts=low,ultra', '--dry-run']);
+  assert.equal((await run([...bind, '--dry-run'], 1)).errors[0].code, 'MODEL_BINDING_UNSUPPORTED');
+  await run([...efforts, '--efforts=low,ultra', '--expect-catalog', list.revision]);
+  assert.match((await run([...bind, '--dry-run'], 1)).errors[0].message, /new-astra\/medium/);
+  await run([...efforts, '--efforts=low,medium,ultra']);
+  assert.equal((await run([...bind, '--dry-run', '--expect-catalog', list.revision], 1)).errors[0].code, 'PROVIDER_CATALOG_CHANGED');
+  const preview = (await run([...bind, '--dry-run'])).data.model_binding;
+  assert.equal(preview.manual, true);
+  assert.equal(preview.routes.length, 10);
+  assert.ok(preview.routes.every(r => r.before.effort === r.after.effort));
+  f.models[1].supported_reasoning_efforts = ['medium'];
+  assert.equal((await run([...efforts, '--efforts=low'], 1)).errors[0].code, 'MODEL_EFFORTS_READ_ONLY');
+  assert.equal((await run([...bind, '--apply', preview.preview_token], 1)).errors[0].code, 'MODEL_BINDING_UNSUPPORTED');
+  delete f.models[1].supported_reasoning_efforts;
+  f.models.push({ id: 'added' });
+  await run([...bind, '--apply', preview.preview_token], 2);
+  f.models.pop();
+  assert.equal((await run(catalog)).data.frontier, bindings.frontier);
+  await run([...bind, '--apply', preview.preview_token]);
+  assert.equal((await run(['explain', '--level', 'L3', '--task', 'reasoning'])).data.primary.model, 'new-astra');
+  await run([...efforts, '--clear-efforts']);
+  assert.equal((await run(catalog)).data.models.find(m => m.model === 'new-astra').manual, false);
+  assert.deepEqual(f.posts, []);
+  await run(['restore']);
+  await assert.rejects(readFile(path.join(f.home, '.agent-fit/model-efforts.json')), { code: 'ENOENT' });
+});
+
 test('provider authentication failure only affects an explicitly requested model check', async t => {
   const f = await fixture(t); f.reject({ status: 401, error: { message: PRIVATE } });
   let result = await f.run(['setup', '--mode', 'heigh']);
@@ -176,8 +219,8 @@ test('provider authentication failure only affects an explicitly requested model
   assert.deepEqual(f.requests, []);
   result = await f.run(['models', 'bind', 'general', 'provider-model', '--dry-run']);
   assert.equal(result.code, 1);
-  assert.equal(result.report.errors[0].code, 'MODEL_BINDING_CATALOG_UNAVAILABLE');
-  assert.deepEqual(f.requests, []);
+  assert.equal(result.report.errors[0].code, 'MODEL_BINDING_UNSUPPORTED');
+  assert.deepEqual(f.requests, ['GET']);
   result = await f.run(['models', 'check', '--verify', '--model', bindings.frontier, '--effort', 'ultra']);
   assert.notEqual(result.code, 0); assert.equal(result.report.data.stop_reason, 'PROBE_AUTH_FAILED');
   assert.equal(result.report.data.history.status, 'saved');

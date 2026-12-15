@@ -58,7 +58,7 @@ class ActionError extends Error {
   constructor(code, message, response = null) { super(message); this.code = code; this.response = response; }
 }
 async function request(action, params = {}, allowPartial = false) {
-  if (!['account', 'setup', 'restore'].includes(action)) params = { ...params, scope: state.scope };
+  if (!['account', 'setup', 'restore', 'catalog', 'efforts', 'frontier'].includes(action)) params = { ...params, scope: state.scope };
   let response, payload;
   try {
     response = await fetch('/api/actions', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json', 'X-Delegation-Token': accessCode }, body: JSON.stringify({ action, params }) });
@@ -143,7 +143,7 @@ async function refresh({ selected = state.selected, compare = false, preserve = 
       state.stale = false;
       clearError();
     }
-    if (oldRevision !== batch.revision) { state.restorePreview = null; state.preview = null; }
+    if (oldRevision !== batch.revision) { resetCatalog(); state.restorePreview = null; state.preview = null; }
     render();
     return true;
   } catch (error) { showError(error); return false; }
@@ -220,6 +220,8 @@ function resultTitle(data) {
   if (data.configuration_status === 'not_written') return '操作未应用，配置未写入。';
   if (data.configuration_status === 'written') {
     if (data.action === 'restore') return '原配置已恢复。';
+    if (data.action === 'model-efforts') return '推理强度设置已保存。';
+    if (data.action === 'model-bind') return '旗舰模型已更新。';
     if (data.action === 'create') return '档位已创建，尚未设为当前。';
     if (data.restart?.reason === 'definition_only') return '档位定义已保存，尚未应用。';
     return '配置已写入。';
@@ -318,7 +320,7 @@ function renderModePicker() {
 }
 function field(level, name, value, fallback = false) {
   const id = `${level}-${fallback ? 'fallback-' : ''}${name}`;
-  return node('div', {}, node('label', { htmlFor: id }, `${fallback ? '备用' : '主'}${name === 'model' ? '模型' : '推理强度'}`), node('input', { id, value, ...(name === 'effort' ? { list: 'effort-suggestions' } : {}), maxLength: name === 'model' ? 400 : 80, autocomplete: 'off', 'data-level': level, 'aria-describedby': `${level}-error`, on: { input: event => {
+  return node('div', {}, node('label', { htmlFor: id }, `${fallback ? '备用' : '主'}${name === 'model' ? '模型' : '推理强度'}`), node('input', { id, value, list: name === 'effort' ? 'effort-suggestions' : 'model-suggestions', maxLength: name === 'model' ? 400 : 80, autocomplete: 'off', 'data-level': level, 'aria-describedby': `${level}-error`, on: { input: event => {
     const pair = fallback ? state.draft.levels[level].fallback : state.draft.levels[level];
     pair[name] = event.target.value;
     state.preview = null;
@@ -398,6 +400,17 @@ function renderControls() {
   const pendingLogin = state.account?.login?.status === 'pending';
   const blocked = state.busy || writeBlocked() || pendingLogin;
   const operation = nextWrite();
+  const entry = selectedModel();
+  const editing = blocked || dirty() || !entry || installed() !== 'installed';
+  $('catalog-guard').hidden = !dirty() && installed() === 'installed';
+  $('catalog-guard').textContent = dirty() ? '请先保存或取消档位草稿，再修改模型目录。' : '请先完成 Codex 配置，再修改推理强度或旗舰模型。';
+  $('sync-models').disabled = state.busy || !state.connected || state.stale;
+  $('catalog-model').disabled = state.busy;
+  $('manual-efforts').disabled = editing;
+  $('save-efforts').disabled = editing || !$('manual-efforts').value.trim();
+  $('clear-efforts').disabled = editing || !entry?.manual;
+  $('bind-frontier').disabled = editing || entry.model === state.catalog.frontier || !state.catalog.frontier_efforts.every(e => entry.efforts.includes(e)) ||
+    entry.editable && $('manual-efforts').value !== entry.efforts.join(', ');
   $('apply').textContent = state.busy ? '请等待操作完成…' : installed() === 'not_installed' ? '配置 Codex' : dirty() ? current() ? '保存并应用' : '保存档位' : !current() && state.saved ? '设为当前档位' : '重新设置当前档位';
   $('apply').disabled = blocked || !operation;
   $('preview').disabled = blocked || !operation;
@@ -424,6 +437,81 @@ function renderControls() {
   $('restore-preview').disabled = state.busy || !state.connected || !state.revision || state.stale || !['available'].includes(restoration);
   $('restore-confirm').disabled = state.busy || !state.restorePreview || state.restorePreview.revision !== state.revision;
 }
+function selectedModel() {
+  return state.catalog?.models.find(item => item.model === $('catalog-model').value);
+}
+function resetCatalog() {
+  state.catalog = null;
+  $('catalog-editor').hidden = true;
+  replace('model-suggestions');
+  $('catalog-status').textContent = '展开时自动同步目录，也可以手动同步。仅查询目录，不发起推理请求。';
+}
+function showModel() {
+  const entry = selectedModel();
+  if (!entry) return;
+  $('manual-controls').hidden = !entry.editable;
+  $('manual-efforts').value = entry.efforts.join(', ');
+  $('catalog-source').textContent = entry.editable
+    ? (entry.manual ? '已使用手动声明的强度。' : '供应商未提供推理强度。') + '请根据供应商说明填写。保存不会验证调用权限。'
+    : '目录提供的推理强度：' + (entry.efforts.join('、') || '未知');
+  const missing = state.catalog.frontier_efforts.filter(e => !entry.efforts.includes(e));
+  $('frontier-note').textContent = '当前旗舰 ' + state.catalog.frontier + '。换代影响此 Codex 目录下所有内置档位。' +
+    (missing.length ? '尚缺推理强度：' + missing.join('、') + '。' : '保留原有的 ' + state.catalog.frontier_efforts.join('、') + ' 强度。');
+  renderControls();
+}
+async function syncCatalog(preferred = $('catalog-model').value) {
+  if (!state.connected || state.busy) return;
+  busy(true, '正在同步模型目录…');
+  clearError();
+  resetCatalog();
+  try {
+    const { report } = await request('catalog', { expectRevision: state.revision });
+    state.catalog = report.data;
+    const { models, frontier } = state.catalog;
+    $('catalog-status').textContent = now() + ' 已同步 ' + models.length + ' 个可见模型，未发起推理请求。';
+    replace('catalog-model', models.map(({ model }) => node('option', { value: model }, model)));
+    replace('model-suggestions', models.map(({ model }) => node('option', { value: model })));
+    if (models.length) $('catalog-model').value = [preferred, frontier, models[0].model].find(id => models.some(item => item.model === id));
+    $('catalog-editor').hidden = !models.length;
+    showModel();
+  } catch (error) {
+    $('catalog-status').textContent = '同步失败，请检查配置后重新同步。';
+    showError(error);
+  } finally { busy(false); }
+}
+async function updateCatalog(action, extra = {}) {
+  const entry = selectedModel();
+  const params = { name: entry.model, expectCatalog: state.catalog.revision, expectRevision: state.revision, ...extra };
+  if (action === 'frontier') {
+    busy(true, '正在核对旗舰模型和受影响的任务…');
+    clearError();
+    let binding;
+    try {
+      binding = (await request(action, { ...params, dryRun: true })).report.data.model_binding;
+    } catch (error) { showError(error); return; }
+    finally { busy(false); }
+    const confirmed = await dialog({
+      title: '将旗舰模型换为 ' + entry.model + '？',
+      description: '此变更影响所有作用域的内置档位，共 ' + binding.routes.length + ' 处。自定义档位和已开始的任务保持原样。',
+      content: [
+        node('p', {}, binding.manual ? '推理强度由你手动声明，尚未验证实际调用。' : '推理强度来自模型目录，尚未验证实际调用。'),
+        node('ul', { class: 'file-list' }, binding.routes.map(r => node('li', {}, r.mode + ' · ' + r.level + ' · ' + (TASK_LABELS[r.task] ?? '默认') + (r.position === 'primary' ? '主选' : '备用') + '　' + pairText(r.before) + ' → ' + pairText(r.after)))),
+      ],
+      choices: [{ label: '取消', value: false }, { label: '确认换代', value: true, class: 'primary' }],
+    });
+    if (!confirmed) return;
+    params.apply = binding.preview_token;
+  }
+  if (await performWrite(action, params)) await syncCatalog(entry.model);
+}
+$('catalog').addEventListener('toggle', () => { if ($('catalog').open) void syncCatalog(); });
+$('sync-models').addEventListener('click', () => syncCatalog());
+$('catalog-model').addEventListener('change', showModel);
+$('manual-efforts').addEventListener('input', renderControls);
+$('save-efforts').addEventListener('click', () => updateCatalog('efforts', { efforts: $('manual-efforts').value.replaceAll('，', ',').trim() }));
+$('clear-efforts').addEventListener('click', () => updateCatalog('efforts', { clearEfforts: true }));
+$('bind-frontier').addEventListener('click', () => updateCatalog('frontier'));
+
 function renderAccount() {
   const data = state.account;
   if (!data) return;
@@ -457,7 +545,7 @@ async function accountAction(params, polling = false) {
   try {
     const previous = state.account;
     state.account = (await request('account', params)).report.data;
-    if (params.operation !== 'status' || previous?.login?.status === 'pending' || !same(previous?.account, state.account.account) || previous?.credential_source !== state.account.credential_source) state.modelCheck = null;
+    if (params.operation !== 'status' || previous?.login?.status === 'pending' || !same(previous?.account, state.account.account) || previous?.credential_source !== state.account.credential_source) { state.modelCheck = null; resetCatalog(); }
     renderAccount();
   } catch (error) {
     if (polling) {
